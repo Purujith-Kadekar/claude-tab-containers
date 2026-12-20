@@ -96,6 +96,20 @@ function pushSeed(cid, exceptTab) {
   for (const t of tabsOf(cid)) if (t !== exceptTab) chrome.tabs.sendMessage(t, { type: 'seed' }).catch(() => {});
 }
 
+// ---------- Optional: reuse the Google accounts this browser is already signed into ----------
+// Copies the browser's Google cookies into the container, so accounts.google.com shows the usual
+// account chooser instead of a blank sign-in form. The copies are the SAME Google sessions
+// (see README: signing out of Google anywhere invalidates them everywhere).
+async function importGoogle(cid) {
+  const list = await chrome.cookies.getAll({ domain: 'google.com' });
+  const n = jar.importBrowserCookies(cid, list);
+  await jar.persist();
+  await refreshContainer(cid);
+  pushSeed(cid);
+  return n;
+}
+const getSettings = async () => (await chrome.storage.local.get('settings')).settings || {};
+
 // ---------- 3. Messages from popup.js and bridge.js ----------
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
   handle(m, sender).then(reply, (e) => reply({ ok: false, error: String(e) }));
@@ -127,12 +141,23 @@ async function handle(m, sender) {
         id: c.id, index: c.index, name: c.name, color: c.color,
         cookies: jar.liveCookieCount(c.id), tabs: tabsOf(c.id).length
       }));
-      return { ok: true, containers, currentCid: tabMap.get(m.tabId) || null };
+      return { ok: true, containers, currentCid: tabMap.get(m.tabId) || null, autoImport: !!(await getSettings()).autoImportGoogle };
     }
     case 'open': {
       const tab = await chrome.tabs.create({ url: 'about:blank', active: true });
       await bindTab(tab.id, m.cid);                          // bind BEFORE the first real request
+      if ((await getSettings()).autoImportGoogle && !jar.hasSite(m.cid, 'google.com')) await importGoogle(m.cid);
       await chrome.tabs.update(tab.id, { url: 'https://claude.ai/login' });
+      return { ok: true };
+    }
+    case 'importGoogle': {
+      const n = await importGoogle(m.cid);
+      for (const t of tabsOf(m.cid)) chrome.tabs.reload(t, { bypassCache: true });
+      return { ok: true, imported: n };
+    }
+    case 'setAutoImport': {
+      const s = await getSettings();
+      await chrome.storage.local.set({ settings: { ...s, autoImportGoogle: !!m.value } });
       return { ok: true };
     }
     case 'rename': await jar.rename(m.cid, m.name); for (const t of tabsOf(m.cid)) paintBadge(t); return { ok: true };

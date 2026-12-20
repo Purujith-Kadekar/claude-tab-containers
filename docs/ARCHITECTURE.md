@@ -21,6 +21,9 @@ Assume container **c3** (epoch 0) and an empty jar.
 - If Google opens a popup, `onCreatedNavigationTarget` / `onCreated(openerTabId)` bind it to c3 immediately. Its requests therefore use c3's jar too.
 - Sub-frame requests (for example the Google sign-in iframe) match the same tab-scoped rules.
 
+### Variant: importing the browser's Google login
+If **Import Google** (or auto-import) was used, the container's jar already holds copies of the browser's `google.com` cookies (`SID`, `HSID`, `__Secure-*`, ...), read once with `chrome.cookies.getAll`. Step 2 then sends them in the `Cookie` header, so Google recognises the signed-in accounts and shows its normal account chooser. Everything after that is identical, and any new cookies Google sets are captured into the container only.
+
 ## 3. The callback
 - Google redirects to `claude.ai/api/auth/callback/google`. That response is typically a `302` with `Set-Cookie: sessionKey=...; HttpOnly; Secure`.
 - The observer captures it into c3's jar. DNR removes it from the response, so Chrome's cookie store never receives it. The `302` target request is the one that can race the rule update (see README, Known limitations).

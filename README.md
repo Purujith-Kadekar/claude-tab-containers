@@ -82,7 +82,27 @@ Other controls:
 | Name field | Rename a container (up to 32 characters) |
 | **Open new tab** | New tab bound to that container before its first request |
 | **Use this tab** / **Unbind tab** | Bind the current tab to a container (it reloads), or remove the binding |
+| **Import Google** | Copies this browser's signed-in Google accounts into the container (see below) |
+| **Auto-import** checkbox | Does that automatically for every container the first time you open it |
 | **Reset** (click twice) | Wipes that container's cookies and page storage and reloads its tabs |
+
+### Using the Google accounts your browser is already signed into
+
+By default a container is a blank slate, so Google shows a plain sign-in form. To get the same account chooser you see in a normal tab:
+
+1. Make sure the accounts you want are signed into Google in your normal browser profile.
+2. In the popup, tick **Auto-import this browser's Google accounts into new containers**, or press **Import Google** on a container that is already open.
+3. Open the container and choose **Continue with Google**. The chooser lists your browser's accounts. Pick a different one in each container.
+
+What this does: it reads your browser's `google.com` cookies (`chrome.cookies.getAll`, locally) and copies them into the container's jar. Claude's own session is still created per container, so picking account B in container 2 logs Claude in as B there only.
+
+What to know before using it:
+
+- **These are copies of the same Google sessions.** Signing out of Google in a normal tab or any container invalidates them on Google's side, so every copy stops working and you re-import. Switching accounts *inside* a container changes only that container.
+- **Google may ask you to re-verify** if it ties sessions to a device, since newer Chrome versions can bind Google cookies to the device. If that happens, use the plain sign-in form once in that container instead.
+- **Every container can see every imported account**, not just the one you picked. Use this for accounts you own, not on a shared computer.
+- The copied cookies are stored unencrypted in extension storage, like the rest of the jar.
+- The option is **off by default** and only ever copies cookies for `google.com`, never claude.ai.
 
 Tabs opened *from* a container tab (links, `window.open`, Google OAuth popups) inherit its container automatically.
 
@@ -161,6 +181,9 @@ The popup's first request left before its container binding was registered. Clos
 **Google sign-in loops in Brave.**
 See the [Brave notes](#brave-specific-notes).
 
+**Imported Google accounts stop working or Google asks you to sign in again.**
+The session was probably ended elsewhere (a sign-out, a password change, or Google's device checks). Sign in again in your normal tab and press **Import Google** on the container.
+
 **Tabs lost their badge after restarting the browser.**
 Expected; bindings are per session. Use **Use this tab**.
 
@@ -199,7 +222,7 @@ The extension never talks to a server. You can verify that yourself:
 |---|---|
 | `declarativeNetRequest`, `declarativeNetRequestWithHostAccess` | Rewrite `Cookie` / `Set-Cookie` / `Server-Timing` headers per tab |
 | `webRequest` | **Observe** (never block) responses to read `Set-Cookie`, including on redirects |
-| `cookies` | Only used when `STRIP_SET_COOKIE = false`, to remove captured cookies from the global jar |
+| `cookies` | Reads your browser's Google cookies when you use **Import Google**; also removes captured cookies from the global jar if `STRIP_SET_COOKIE = false` |
 | `tabs`, `webNavigation` | Track tab ownership, inherit containers for popups and new tabs, set per-tab badges |
 | `storage` | Persist containers (`local`) and tab bindings (`session`) |
 | `scripting` | Declared as requested; currently unused (content scripts are declared statically) |

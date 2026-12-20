@@ -112,6 +112,32 @@ export function setCookie(id, c) {
   return true;
 }
 
+/** True if the container already holds any cookie for `site`. */
+export function hasSite(id, site) {
+  return Object.values(containers[id].jar).some((c) => siteOf(c.domain) === site && alive(c));
+}
+
+/**
+ * Copy cookies read from Chrome's global jar (chrome.cookies.getAll) into a container.
+ * Used to "import the Google accounts this browser is signed into". Google-only by design.
+ * Returns how many cookies were imported.
+ */
+export function importBrowserCookies(id, list) {
+  let n = 0;
+  for (const b of list) {
+    if (b.partitionKey) continue;                              // skip CHIPS-partitioned cookies
+    const domain = b.domain.replace(/^\./, '').toLowerCase();
+    if (siteOf(domain) !== 'google.com') continue;
+    const c = {
+      name: b.name, value: b.value, domain, hostOnly: !!b.hostOnly, path: b.path || '/',
+      secure: !!b.secure, httpOnly: !!b.httpOnly, sameSite: b.sameSite || '',
+      exp: b.expirationDate ? Math.round(b.expirationDate * 1000) : null
+    };
+    if (setCookie(id, c)) n++;
+  }
+  return n;
+}
+
 /** Build the `Cookie:` header value for every request to `site` (a SITES entry). */
 export function buildCookieHeader(id, site) {
   const byName = new Map();

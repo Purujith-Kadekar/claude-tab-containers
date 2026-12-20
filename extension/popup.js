@@ -18,6 +18,10 @@ async function render() {
   const cur = res.containers.find((c) => c.id === res.currentCid);
   $('#current').textContent = cur ? `This tab is in: ${cur.name}` : 'This tab is not in a container';
 
+  const auto = $('#auto');
+  auto.checked = res.autoImport;
+  auto.onchange = () => send({ type: 'setAutoImport', value: auto.checked });
+
   for (const c of res.containers) {
     const li = el('li');
     if (c.id === res.currentCid) li.classList.add('active');
@@ -40,6 +44,13 @@ async function render() {
       render();
     });
 
+    const imp = el('button', { textContent: 'Import Google', title: "Copy this browser's signed-in Google accounts into the container" });
+    imp.addEventListener('click', async () => {
+      const r = await send({ type: 'importGoogle', cid: c.id });
+      imp.textContent = `Imported ${r.imported}`;
+      setTimeout(render, 1500);
+    });
+
     const reset = el('button', { className: 'danger', textContent: 'Reset' });
     let armed = false;
     reset.addEventListener('click', async () => {
@@ -48,7 +59,7 @@ async function render() {
       render();
     });
 
-    li.append(dot, name, el('span'), meta, el('div', { className: 'btns' }, open, bind, reset));
+    li.append(dot, name, el('span'), meta, el('div', { className: 'btns' }, open, bind, imp, reset));
     list.append(li);
   }
 }
