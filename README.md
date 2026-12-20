@@ -3,7 +3,8 @@
 A zero-dependency, fully local **Manifest V3** extension for **Chrome and Brave** that gives each browser tab its own isolated session for `claude.ai`, including **"Continue with Google"** sign-in. Run up to nine separate Claude accounts side by side in one window without their session cookies overwriting each other.
 
 - No build step, no npm packages, no remote code.
-- Zero network calls from the extension itself (`connect-src 'none'` in its CSP).
+- No third-party network calls. The only requests are to claude.ai itself, for usage, made from the claude.ai tab the way the site does it.
+- Usage meters per container: session (5h) and weekly percentages with reset times, in the tab and in the popup.
 - Everything is stored in `chrome.storage.local` on your machine.
 - About 700 lines of plain JavaScript you can read in one sitting.
 
@@ -81,6 +82,8 @@ Other controls:
 |---|---|
 | Name field | Rename a container (up to 32 characters) |
 | **Open new tab** | New tab bound to that container before its first request |
+| **Open all signed-in** | Opens a bound tab for every container that has logins and no open tab |
+| **Reopen … when the browser starts** | Runs the same thing at browser launch (off by default) |
 | **Use this tab** / **Unbind tab** | Bind the current tab to a container (it reloads), or remove the binding |
 | **Import Google** | Copies this browser's signed-in Google accounts into the container (see below) |
 | **Auto-import** checkbox | Does that automatically for every container the first time you open it |
@@ -106,9 +109,39 @@ What to know before using it:
 
 Tabs opened *from* a container tab (links, `window.open`, Google OAuth popups) inherit its container automatically.
 
-**After a browser restart:** cookies and containers persist, but tab bindings don't, because tab IDs change. Restored tabs are unbound, so open the popup and press **Use this tab** for each one.
+**After a browser restart:** cookies and containers persist, but tab bindings don't. You have three ways to get back to where you were:
+
+- **Open all signed-in** (popup): opens one bound tab for each container that has saved logins and no open tab. The tabs open to claude.ai, so the sessions restore without a sign-in.
+- **Reopen signed-in containers when the browser starts** (popup checkbox, off by default): does the same automatically at launch, like reopening a saved tab group. Nine tabs at launch can be heavy, so it's opt-in.
+- **Open new tab** / **Use this tab**: per container, as before.
+
+Chrome's own "continue where you left off" may also reopen old claude.ai tabs. Those are unbound, so use **Use this tab** on them or close them.
 
 ---
+
+## Usage meters
+
+Each container tab shows a small panel, bottom-left, with the **Session (5h)** and **Weekly** percentages for that container's account, the time until each window resets, and a refresh button. The popup shows the same figures for all nine containers.
+
+**When the numbers update**
+
+- **When you open a container tab**, as soon as the page has loaded.
+- **Every two minutes** while a container has an open tab.
+- **After each reply**, from the chat stream itself. This is what keeps the session figure current on the free plan.
+- **On demand**, with the refresh button or the popup's **Refresh usage**.
+
+**Where the numbers come from**
+
+- `GET /api/organizations/<org>/usage`, called from the container's own claude.ai tab, so it reads that container's session. This is the authoritative source when claude.ai reports it.
+- The `message_limit` event at the end of each chat completion stream, read from a copy of the stream (the page still receives it untouched). On the free plan, claude.ai often leaves the 5-hour session out of the usage endpoint. The stream is the only place that figure appears, so this fills the gap.
+
+Figures from the stream are used only while their window is still live. If a window has reset and nothing has refreshed yet, the panel shows "no data" instead of a stale number. A lower figure within the same window is ignored, since the two sources round independently.
+
+**Limits of this approach**
+
+- A container with no open tab can't be checked, since its tab is what carries its session. The popup says so.
+- The endpoint and stream formats are not documented by claude.ai. They can change without notice. `scripts/test.mjs` checks the parsing against the shapes known at the time of writing, so a change shows up as failing tests rather than silent wrong numbers.
+- **Not included:** the conversation token counter ("Length: N tokens", cache status) and the sidebar usage block from other usage trackers. Those need a local tokenizer and more page integration. They are a possible later addition.
 
 ## How it works
 
@@ -138,6 +171,7 @@ Key points:
 - **Cookie jar per container** (`cookie-jar.js`): parses `Set-Cookie`, honors `Domain`, `Path`, `Max-Age` and `Expires`, and builds a `Cookie` header per site group (`claude.ai`, `anthropic.com`, `claudeusercontent.com`, `google.com`).
 - **Rules per tab** (`network-router.js`): four cookie rules plus two response rules, with rule id = `tabId * 8 + slot`. Updates are serialized so ids never collide. Only headers are modified, so streaming (SSE) responses and Artifacts load normally.
 - **Container discovery for page scripts:** a content script can't ask the background worker for data synchronously at `document_start`, so the container id rides in on the document's own response headers and is read from `performance.getEntriesByType('navigation')[0].serverTiming`.
+- **Usage** (`usage-core.js`, `usage-watcher.js`, `usage-ui.js`): see [Usage meters](#usage-meters).
 - **`document.cookie`:** the sandbox keeps a mirror of the container's non-HttpOnly cookies. A small ISOLATED-world `bridge.js` seeds it from the jar and forwards page writes back, so a cookie set by page JavaScript reaches the next request.
 - **OAuth inheritance** (`background.js`): `webNavigation.onCreatedNavigationTarget` and `tabs.onCreated` (`openerTabId`) bind new tabs and popups to their parent's container.
 - **Reset** bumps a per-container *epoch* that is part of every storage prefix, so old page storage becomes unreachable immediately.
@@ -147,6 +181,9 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for a step-by-step walkthrough 
 ---
 
 ## Verify it works (first-run checklist)
+
+Usage meters (check 6 added in 1.2.0): open a container tab signed in, wait a few seconds, and the panel should show the Session and Weekly percentages. Send one message and the session figure should update without a reload.
+
 
 Two behaviors depend on browser internals that I couldn't test in a live browser, so confirm them once:
 
@@ -202,15 +239,18 @@ Expected; bindings are per session. Use **Use this tab**.
 - **Nine fixed containers.** Change `NUM_CONTAINERS` in `cookie-jar.js` to alter that (delete the `containers` key in extension storage to re-seed).
 - **Orphaned data:** reset makes old page storage unreachable but doesn't physically delete it. Clear site data for `claude.ai` if you want the disk space back.
 - **Normal windows only;** no incognito support.
+- **Free-plan session figure** appears only after the first reply in a container. Until then the panel shows the weekly figure, if claude.ai reports one, and "no data" for the session.
+- **Token counter not included** (see Usage meters).
 
 ---
 
 ## Privacy and auditing
 
-The extension never talks to a server. You can verify that yourself:
+The extension sends nothing to any server except claude.ai, and only to read usage. You can verify that yourself:
 
 - **Extension CSP** (`manifest.json`): `connect-src 'none'; script-src 'self'; object-src 'none'`.
-- **Static audit:** `scripts/check.sh` fails if any file contains `fetch(`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon`, `importScripts`, `eval(` or `new Function`. The only hard-coded URLs are `https://claude.ai/login` (the tab opened by **Open new tab**) and the cookie-purge URL built from a cookie's own domain, which is used only if `STRIP_SET_COOKIE` is `false`.
+- **Static audit:** `scripts/check.sh` fails if any file contains `XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon`, `importScripts`, `eval(` or `new Function`. `fetch(` is allowed in exactly two files, `bridge.js` and `usage-watcher.js`, and every URL in the code must be on claude.ai, apart from the cookie-purge URL built from a cookie's own domain (used only if `STRIP_SET_COOKIE` is `false`). The check also runs the unit tests.
+- **Stored usage:** the last usage figures per container are kept in `chrome.storage.local` next to the cookies. They are numbers, not conversation content.
 - **Data at rest:** cookies, including your session tokens, are stored **unencrypted** in `chrome.storage.local` inside your browser profile, the same trust level as Chrome's own cookie store. Anyone with access to your OS user account and profile folder could read them. Don't use this on a shared account.
 - **The page world:** `storage-sandbox.js` runs in the page's JavaScript world and `bridge.js` posts `document.cookie` data over `window.postMessage`. Only non-HttpOnly cookies, which the page can already read, cross that boundary. HttpOnly cookies such as `sessionKey` never leave the background worker.
 
@@ -225,6 +265,7 @@ The extension never talks to a server. You can verify that yourself:
 | `cookies` | Reads your browser's Google cookies when you use **Import Google**; also removes captured cookies from the global jar if `STRIP_SET_COOKIE = false` |
 | `tabs`, `webNavigation` | Track tab ownership, inherit containers for popups and new tabs, set per-tab badges |
 | `storage` | Persist containers (`local`) and tab bindings (`session`) |
+| `alarms` | Runs the two-minute usage refresh |
 | `scripting` | Declared as requested; currently unused (content scripts are declared statically) |
 | Host access to `*.claude.ai`, `*.anthropic.com`, `*.claudeusercontent.com`, `*.google.com` | Needed for all of the above; nothing else is touched |
 
@@ -240,7 +281,8 @@ claude-tab-containers/
 ├── docs/
 │   └── ARCHITECTURE.md      step-by-step flow of a Google sign-in
 ├── scripts/
-│   ├── check.sh             syntax check + network-code audit
+│   ├── check.sh             syntax check + network audit + unit tests
+│   ├── test.mjs             unit tests for usage logic and the stream reader
 │   └── package.sh           builds dist/claude-tab-containers-<version>.zip
 └── extension/               <- load THIS folder in the browser
     ├── manifest.json
@@ -248,7 +290,10 @@ claude-tab-containers/
     ├── network-router.js    all declarativeNetRequest rules
     ├── cookie-jar.js        per-container jar, parser, header builder
     ├── storage-sandbox.js   MAIN-world storage / cookie namespacing
-    ├── bridge.js            ISOLATED-world document.cookie relay
+    ├── bridge.js            ISOLATED relay: cookies, stream usage, page-context fetch
+    ├── usage-core.js        pure usage logic (parsing, merging, display), no chrome.* APIs
+    ├── usage-watcher.js     MAIN-world reader of the chat stream's message_limit
+    ├── usage-ui.js          the floating usage panel in container tabs
     ├── popup.html / .css / .js
     └── icons/               16, 32, 48, 128 px
 ```
@@ -258,7 +303,7 @@ claude-tab-containers/
 ## Development
 
 ```bash
-bash scripts/check.sh      # syntax + audit (needs node and python3)
+bash scripts/check.sh      # syntax + audit + unit tests (needs node 18+ and python3)
 bash scripts/package.sh    # zip of extension/ into dist/
 ```
 

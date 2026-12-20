@@ -158,3 +158,11 @@ export function jsCookiesFor(id, url) {
       && u.pathname.startsWith(c.path))
     .map((c) => ({ name: c.name, value: c.value, path: c.path, exp: c.exp }));
 }
+
+/** Value of a named cookie for `site`, or null. Used to find the account's active org. */
+export function cookieValue(id, name, site) {
+  for (const c of Object.values(containers[id].jar)) {
+    if (c.name === name && siteOf(c.domain) === site && alive(c)) return c.value;
+  }
+  return null;
+}

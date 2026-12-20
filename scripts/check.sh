@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Syntax-checks every JS file, validates the manifest, and audits for network-capable code.
+# Syntax-checks every JS file, validates the manifest, audits for network-capable code, runs tests.
 set -euo pipefail
 cd "$(dirname "$0")/../extension"
 
@@ -12,11 +12,24 @@ for f in *.js; do
 done
 rm -rf "$tmp"
 
-echo "--- network audit (expect no matches) ---"
-if grep -nE 'fetch\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts|eval\(|new Function' *.js *.html; then
+echo "--- network audit ---"
+if grep -nE 'XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts|eval\(|new Function' *.js *.html; then
   echo "FAIL: network-capable or dynamic-code constructs found"; exit 1
 fi
-echo "none found"
+# fetch( is allowed in exactly two files, and both only ever target claude.ai (checked below).
+for f in $(grep -lE '\bfetch\(' *.js || true); do
+  case "$f" in
+    bridge.js|usage-watcher.js) ;;
+    *) echo "FAIL: fetch( used in $f"; exit 1 ;;
+  esac
+done
+echo "fetch( only in: bridge.js, usage-watcher.js"
 
-echo "--- hard-coded URLs (expect only these two) ---"
-grep -nE "https?://" *.js *.html || true
+echo "--- hard-coded hosts (expect claude.ai only, plus the purge URL and login URL) ---"
+grep -noE "https?://[^/'\"\` ]+" *.js *.html | sort -u || true
+bad=$(grep -noE "https?://[^/'\"\` ]+" *.js *.html | grep -vE 'claude\.ai|\$\{c\.domain\}' || true)
+if [ -n "$bad" ]; then echo "FAIL: unexpected host:"; echo "$bad"; exit 1; fi
+echo "no other hosts"
+
+echo "--- unit tests ---"
+node ../scripts/test.mjs

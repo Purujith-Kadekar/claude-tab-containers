@@ -8,10 +8,12 @@
   <header>
     <h1>Claude Containers</h1>
     <div id="current"></div>
+    <div class="toolbar"><button id="openAll">Open all signed-in</button></div>
+    <label class="auto"><input type="checkbox" id="restore"> Reopen signed-in containers when the browser starts</label>
     <label class="auto"><input type="checkbox" id="auto"> Auto-import this browser's Google accounts into new containers</label>
   </header>
   <ul id="list"></ul>
-  <footer>All data stays in chrome.storage.local. No network access.</footer>
+  <footer>Data stays in chrome.storage.local. The only requests are to claude.ai, for usage.</footer>
   <script type="module" src="popup.js"></script>
 </body>
 </html>
