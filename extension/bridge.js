@@ -23,7 +23,7 @@
       // Same-origin fetch from the page context: sends this tab's cookies, which the DNR rules
       // have already swapped for the container's. Only URLs the background built for claude.ai.
       fetch(m.url, { credentials: 'include', headers: { Accept: 'application/json' } })
-        .then(async (r) => reply({ ok: r.ok, status: r.status, text: await r.text() }))
+        .then(async (r) => reply({ ok: r.ok, status: r.status, contentType: r.headers.get('content-type') || '', text: await r.text() }))
         .catch((e) => reply({ ok: false, status: 0, text: '', error: String(e) }));
       return true;   // keep the channel open for the async reply
     }

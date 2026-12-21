@@ -199,6 +199,20 @@ If check 1 fails (a new container opens already logged in), the browser isn't ap
 
 ## Troubleshooting
 
+**The usage panel says "no data" or shows a message instead of bars.**
+The message now says why. Press **?** on the panel, or open **Details** under the container in the popup, to see what the last refresh did. The cases:
+
+| Message | Meaning | What to do |
+|---|---|---|
+| "claude.ai reported no usage for this account yet" | The usage request worked but claude.ai sent no figures. Normal on a free account until you send a message in the current window. | Send one message. The session figure arrives with the reply. |
+| "Sign in to this container" | claude.ai rejected the request as signed out | Sign in inside that container |
+| "answered with a web page instead of data" | A Cloudflare or similar check intercepted the request | Reload the tab, then press refresh |
+| "answered HTTP nnn" | claude.ai refused or failed the request | Details shows the status. Try again later |
+| "This tab is not ready yet" | The tab predates the extension reload | Reload the tab |
+| "last seen N%" (dimmed) | That window has reset. A new one starts with your next message | Send a message |
+
+If it still shows nothing and the Details lines don't explain it, copy them into a bug report. They contain no cookies, figures or full account id, only the status, the response's field names and which windows were found.
+
 **A fresh container opens already logged in.**
 The `Cookie` header rewrite isn't taking effect. Check that the extension is enabled with site access allowed (extension details, "Site access" set to "On all sites"), reload the extension, and make sure the tab shows a badge. If it still fails on a current Chrome or Brave, please open an issue with your browser version. DNR header modification of `cookie` is the assumption to examine.
 
@@ -239,6 +253,7 @@ Expected; bindings are per session. Use **Use this tab**.
 - **Nine fixed containers.** Change `NUM_CONTAINERS` in `cookie-jar.js` to alter that (delete the `containers` key in extension storage to re-seed).
 - **Orphaned data:** reset makes old page storage unreachable but doesn't physically delete it. Clear site data for `claude.ai` if you want the disk space back.
 - **Normal windows only;** no incognito support.
+- **Usage needs a claude.ai tab.** The request runs in a container's claude.ai tab. A Google sign-in popup or any other page can't make it, so one of the container's tabs must be on claude.ai.
 - **Free-plan session figure** appears only after the first reply in a container. Until then the panel shows the weekly figure, if claude.ai reports one, and "no data" for the session.
 - **Token counter not included** (see Usage meters).
 

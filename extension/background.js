@@ -133,51 +133,100 @@ function pushUsage(cid) {
   }
 }
 
-// Ask the tab's page context for a URL and parse the JSON. Returns { ok, status, json }.
-async function proxyGet(tabId, url) {
-  const r = await chrome.tabs.sendMessage(tabId, { type: 'proxyFetch', url }, { frameId: 0 });
-  if (!r) throw new Error('no reply from tab');
-  let json = null;
-  if (r.ok) { try { json = JSON.parse(r.text); } catch (_) { /* HTML interstitial */ } }
-  return { ok: !!r.ok, status: r.status, json };
+// Send a message to a tab's top frame. A tab that was already open when the extension was reloaded
+// has no content script yet ("Receiving end does not exist"). Inject the two scripts it needs, retry once.
+async function sendToTab(tabId, message) {
+  try {
+    return await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
+  } catch (e) {
+    if (!/Receiving end does not exist|Could not establish connection/i.test(String((e && e.message) || e))) throw e;
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['bridge.js', 'usage-ui.js'] });
+    return chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
+  }
 }
 
-function failUsage(cid, code, orgId) {
+// Ask the tab's page context for a URL. Returns { ok, status, body, json, error? } where body is
+// 'json' | 'html' | 'empty' | 'error' (what actually came back, so failures can be told apart).
+async function proxyGet(tabId, url) {
+  const r = await sendToTab(tabId, { type: 'proxyFetch', url });
+  if (!r) throw new Error('no reply from the tab');
+  if (r.error) return { ok: false, status: 0, body: 'error', json: null, error: r.error };
+  const text = r.text || '';
+  let json = null;
+  let body = 'empty';
+  if (text.trim()) {
+    if (/^\s*<(!doctype|html)/i.test(text)) body = 'html';
+    else { try { json = JSON.parse(text); body = 'json'; } catch (_) { body = 'error'; } }
+  }
+  return { ok: !!r.ok, status: r.status, body, json };
+}
+
+// The usage request is same-origin, so it must run in a tab that is actually on claude.ai. A
+// container's first tab can be a Google sign-in popup or anything else it opened, where the request
+// would fail cross-origin. Pick a claude.ai tab.
+async function pickUsageTab(cid) {
+  for (const t of tabsOf(cid)) {
+    try {
+      const tab = await chrome.tabs.get(t);
+      if (new URL(tab.url || tab.pendingUrl || 'about:blank').hostname === 'claude.ai') return t;
+    } catch (_) { /* tab closed or unreadable */ }
+  }
+  return null;
+}
+
+function failUsage(cid, code, orgId, diag) {
   const c = jar.get(cid);
-  c.usage = usage.applyError(c.usage, code, orgId, Date.now());
+  c.usage = usage.applyError(c.usage, code, orgId, Date.now(), diag);
   jar.persist();
   pushUsage(cid);
   return { ok: false, reason: code };
 }
 
-// Refresh one container through its first open tab. A container with no open tab cannot be
-// fetched: its tab is the only thing that carries its session.
+const isAuthFailure = (r) => r && (r.status === 401 || r.status === 403) && r.body !== 'html';
+
+// Refresh one container through one of its claude.ai tabs. A container with no such tab cannot be
+// fetched: its tab is the only thing that carries its session. Every step is recorded in `diag`,
+// which the popup shows under "Details".
 async function refreshUsageFor(cid) {
   if (usageInFlight.has(cid)) return { ok: true, busy: true };
-  const tabId = tabsOf(cid)[0];
+  const tabId = await pickUsageTab(cid);
   if (tabId == null) return { ok: false, reason: 'no-tab' };
 
   usageInFlight.add(cid);
+  const diag = { tab: 'claude.ai tab found' };
   try {
     const c = jar.get(cid);
-    // The active org: the claude.ai cookie the site sets on login. Fall back to the org list.
-    let org = jar.cookieValue(cid, 'lastActiveOrg', 'claude.ai') || c.usage?.orgId || null;
+    // The active org: the cookie the site sets on login, then a remembered one, then the org list.
+    let org = jar.cookieValue(cid, 'lastActiveOrg', 'claude.ai');
+    diag.orgSource = org ? 'cookie' : null;
+    if (!org && c.usage?.orgId) { org = c.usage.orgId; diag.orgSource = 'remembered'; }
     if (!org) {
       const list = await proxyGet(tabId, 'https://claude.ai/api/organizations');
       org = Array.isArray(list.json) && list.json[0] ? list.json[0].uuid || null : null;
+      diag.orgSource = org ? 'organization list' : 'not found';
+      if (!org) {
+        diag.status = list.status; diag.body = list.body;
+        return failUsage(cid, isAuthFailure(list) ? 'login' : 'unavailable', null, diag);
+      }
     }
-    if (!org) return failUsage(cid, 'login', null);
+    diag.org = org.slice(0, 8);
 
     const res = await proxyGet(tabId, `https://claude.ai/api/organizations/${org}/usage?pace=1`);
-    if (!res.ok || !res.json) {
-      return failUsage(cid, res.status === 401 || res.status === 403 ? 'login' : 'unavailable', org);
-    }
-    c.usage = usage.applyApiUsage(c.usage, usage.parseUsage(res.json), org, Date.now());
+    diag.status = res.status;
+    diag.body = res.body;
+    diag.shape = usage.describeShape(res.json);
+    if (res.error) diag.error = String(res.error).slice(0, 140);
+    if (!res.ok || !res.json) return failUsage(cid, isAuthFailure(res) ? 'login' : 'unavailable', org, diag);
+
+    const parsed = usage.parseUsage(res.json);
+    diag.windows = usage.WINDOW_KEYS.filter((k) => parsed[k]);
+    c.usage = usage.applyApiUsage(c.usage, parsed, org, Date.now(), diag);
     await jar.persist();
     pushUsage(cid);
     return { ok: true };
   } catch (e) {
-    return failUsage(cid, 'unavailable', null);
+    diag.error = String((e && e.message) || e).slice(0, 140);
+    return failUsage(cid, 'unavailable', null, diag);
   } finally {
     usageInFlight.delete(cid);
   }

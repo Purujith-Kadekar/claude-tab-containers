@@ -10,6 +10,7 @@
   let payload = null;     // last usage payload from the background
   let collapsed = false;
   let busy = false;
+  let showDetails = false;
 
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -54,6 +55,11 @@
     .warm { color: #e6a23c; } .bar i.warm { background: #e6a23c; }
     .hot { color: #e5484d; } .bar i.hot { background: #e5484d; }
     .foot { color: #777; font-size: 11px; margin-top: 8px; }
+    .stale { opacity: .55; }
+    .msg { color: #bbb; margin-top: 6px; }
+    .warn { color: #e6a23c; font-size: 11px; margin-top: 6px; }
+    .details { color: #888; font-size: 10.5px; margin-top: 6px; padding-left: 12px; }
+    .details li { margin: 1px 0; word-break: break-word; }
   `;
 
   function ensureHost() {
@@ -67,30 +73,42 @@
   }
 
   function row(label, w, now) {
-    if (!w) return `<div class="row"><span class="label">${label}</span><span class="none">no data yet</span></div>`;
+    if (!w) return `<div class="row"><span class="label">${label}</span><span class="none">no data</span></div>`;
     const t = tone(w.percentage);
-    const reset = w.resetsAt ? `resets in ${fmtRemaining(w.resetsAt - now)}` : '';
-    return `<div class="row"><span class="label">${label}</span><span class="pct ${t}">${w.percentage}%</span>` +
-      `<span class="reset">${reset}</span></div>` +
-      `<div class="bar"><i class="${t}" style="width:${w.percentage}%"></i></div>`;
+    const reset = w.stale
+      ? 'window reset: next message starts a new one'
+      : (w.resetsAt ? `resets in ${fmtRemaining(w.resetsAt - now)}` : '');
+    const pct = w.stale ? `last seen ${w.percentage}%` : `${w.percentage}%`;
+    return `<div class="row ${w.stale ? 'stale' : ''}"><span class="label">${label}</span>` +
+      `<span class="pct ${t}">${pct}</span><span class="reset">${reset}</span></div>` +
+      `<div class="bar ${w.stale ? 'stale' : ''}"><i class="${t}" style="width:${w.percentage}%"></i></div>`;
   }
 
   function render() {
     if (!payload) return;
     ensureHost();
     const now = Date.now();
-    const body = payload.error === 'login'
-      ? '<div class="none">Sign in to this container to see usage</div>'
-      : row('Session (5h)', payload.session, now) + row('Weekly', payload.weekly, now);
+
+    let body;
+    if (payload.state === 'ok') {
+      body = row('Session (5h)', payload.session, now) + row('Weekly', payload.weekly, now) +
+        (payload.warning ? `<div class="warn">${esc(payload.warning)}</div>` : '');
+    } else {
+      body = `<div class="msg">${esc(payload.message || 'No data yet.')}</div>`;
+    }
+    const lines = (payload.details || []).map((l) => `<li>${esc(l)}</li>`).join('');
+    const details = showDetails && lines ? `<ul class="details">${lines}</ul>` : '';
     const foot = payload.updatedAt ? `updated ${fmtAgo(payload.updatedAt, now)}` : 'not loaded yet';
+
     host.shadowRoot.querySelector('.wrap').innerHTML = `
       <div class="head">
         <span class="dot" style="background:${esc(payload.color)}"></span>
         <span class="name">${esc(payload.name)}</span>
+        <button class="ico" data-act="details" title="Show what was checked">?</button>
         <button class="ico" data-act="refresh" title="Refresh usage">${busy ? '…' : '↻'}</button>
         <button class="ico" data-act="toggle" title="${collapsed ? 'Expand' : 'Collapse'}">${collapsed ? '▸' : '▾'}</button>
       </div>
-      ${collapsed ? '' : `<div class="body">${body}<div class="foot">${esc(foot)}</div></div>`}`;
+      ${collapsed ? '' : `<div class="body">${body}${details}<div class="foot">${esc(foot)}</div></div>`}`;
   }
 
   function onClick(event) {
@@ -98,6 +116,9 @@
     if (!button) return;
     if (button.dataset.act === 'toggle') {
       collapsed = !collapsed;
+      render();
+    } else if (button.dataset.act === 'details') {
+      showDetails = !showDetails;
       render();
     } else if (button.dataset.act === 'refresh' && !busy) {
       busy = true;

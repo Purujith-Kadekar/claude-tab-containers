@@ -95,9 +95,53 @@ await test('free plan: /usage has no session, so the stream value shows', () => 
   assert.equal(d.weekly, null);
 });
 
-await test('an expired window shows nothing rather than a stale figure', () => {
+await test('an expired window keeps its last figure, flagged stale', () => {
+  const u = core.applyStreamUsage(undefined, { session: { percentage: 90, resetsAt: NOW - 1000 } }, NOW - 5000);
+  const w = core.buildDisplay(u, NOW).session;
+  assert.equal(w.percentage, 90);
+  assert.equal(w.stale, true);
+});
+
+await test('a live window beats a stale one from the other source', () => {
   let u = core.applyStreamUsage(undefined, { session: { percentage: 90, resetsAt: NOW - 1000 } }, NOW - 5000);
-  assert.equal(core.buildDisplay(u, NOW).session, null);
+  u = core.applyApiUsage(u, core.parseUsage({ limits: [{ kind: 'session', percent: 3, resets_at: ISO(NOW + 3600e3) }] }), 'org-1', NOW);
+  const w = core.buildDisplay(u, NOW).session;
+  assert.equal(w.percentage, 3);
+  assert.equal(w.stale, undefined);
+});
+
+await test('explain: pending, empty (free plan), ok, login, html error', () => {
+  assert.equal(core.explain(undefined, NOW).state, 'pending');
+
+  const empty = core.applyApiUsage(undefined, core.parseUsage({ limits: [] }), 'org-1', NOW, { status: 200, body: 'json', windows: [] });
+  const e = core.explain(empty, NOW);
+  assert.equal(e.state, 'empty');
+  assert.match(e.message, /free account/);
+  assert.ok(e.details.some((l) => l.includes('windows reported: none')));
+
+  const ok = core.applyApiUsage(undefined, core.parseUsage({ limits: [{ kind: 'weekly_all', percent: 16, resets_at: ISO(NOW + 86400e3) }] }), 'org-1', NOW);
+  assert.equal(core.explain(ok, NOW).state, 'ok');
+
+  assert.equal(core.explain(core.applyError(undefined, 'login', null, NOW), NOW).state, 'login');
+
+  const html = core.explain(core.applyError(undefined, 'unavailable', 'org-1', NOW, { status: 403, body: 'html' }), NOW);
+  assert.equal(html.state, 'error');
+  assert.match(html.message, /web page/);
+});
+
+await test('explain: a failed refresh keeps the figures and adds a warning', () => {
+  let u = core.applyApiUsage(undefined, core.parseUsage({ limits: [{ kind: 'session', percent: 40, resets_at: ISO(NOW + 3600e3) }] }), 'org-1', NOW);
+  u = core.applyError(u, 'unavailable', 'org-1', NOW + 1000, { status: 500, body: 'json' });
+  const e = core.explain(u, NOW);
+  assert.equal(e.state, 'ok');
+  assert.match(e.warning, /HTTP 500/);
+  assert.equal(core.buildDisplay(u, NOW).session.percentage, 40);
+});
+
+await test('describeShape sketches structure without exposing values', () => {
+  const shape = core.describeShape({ limits: [], five_hour: null, seven_day: { utilization: 55 }, tier: 'x' });
+  assert.equal(shape, 'limits:[0] five_hour:null seven_day:{} tier:string');
+  assert.equal(core.describeShape(null), 'none');
 });
 
 await test('errors are recorded and cleared by the next success', () => {

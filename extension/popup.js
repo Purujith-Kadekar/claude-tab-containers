@@ -10,28 +10,39 @@ function el(tag, props = {}, ...kids) {
   return n;
 }
 
-// One window's bar and figures, or a note when there is nothing to show.
+// One window's bar and figures. A stale window (reset since we last heard) is dimmed and says so.
 function windowBlock(label, w, now) {
-  if (!w) return el('div', { className: 'note', textContent: `${label}: no data yet` });
+  if (!w) return el('div', { className: 'note', textContent: `${label}: no data` });
   const t = tone(w.percentage);
+  const reset = w.stale ? 'window reset: next message starts a new one' : (w.resetsAt ? `resets in ${fmtRemaining(w.resetsAt - now)}` : '');
   const head = el('div', { className: 'urow' },
     el('span', { className: 'ulabel', textContent: label }),
-    el('span', { className: `upct ${t}`, textContent: `${w.percentage}%` }),
-    el('span', { className: 'ureset', textContent: w.resetsAt ? `resets in ${fmtRemaining(w.resetsAt - now)}` : '' }));
+    el('span', { className: `upct ${t}`, textContent: w.stale ? `last seen ${w.percentage}%` : `${w.percentage}%` }),
+    el('span', { className: 'ureset', textContent: reset }));
   const fill = el('i', { className: `fill ${t}` });
   fill.style.width = `${w.percentage}%`;
-  const src = w.source === 'stream' ? ' · from last message' : '';
-  return el('div', { className: 'uwin' }, head, el('div', { className: 'bar' }, fill),
-    src ? el('div', { className: 'note', textContent: src.slice(3) }) : null);
+  const box = el('div', { className: 'uwin' }, head, el('div', { className: 'bar' }, fill));
+  if (w.stale) box.classList.add('stale');
+  if (w.source === 'stream' && !w.stale) box.append(el('div', { className: 'note', textContent: 'from your last message' }));
+  return box;
 }
 
+// Bars when there is something to draw, otherwise the reason there isn't. Details lists what the
+// last refresh did, so a failure can be understood (or reported) without guessing.
 function usageBlock(u, now) {
-  if (u.error === 'login') return el('div', { className: 'note', textContent: 'Sign in to this container to see usage.' });
-  const box = el('div', { className: 'usage' },
-    windowBlock('Session (5h)', u.session, now),
-    windowBlock('Weekly', u.weekly, now));
+  const box = el('div', { className: 'usage' });
+  if (u.state === 'ok') {
+    box.append(windowBlock('Session (5h)', u.session, now), windowBlock('Weekly', u.weekly, now));
+    if (u.warning) box.append(el('div', { className: 'note warn', textContent: u.warning }));
+  } else {
+    box.append(el('div', { className: 'note', textContent: u.message || 'No data yet.' }));
+  }
   if (u.updatedAt) box.append(el('div', { className: 'note', textContent: `updated ${fmtAgo(u.updatedAt, now)}` }));
-  if (u.error && u.error !== 'login') box.append(el('div', { className: 'note warn', textContent: `Last refresh failed (${u.error}). Open the tab to retry.` }));
+  if (u.details && u.details.length) {
+    box.append(el('details', { className: 'dbox' },
+      el('summary', { textContent: 'Details' }),
+      el('ul', {}, ...u.details.map((l) => el('li', { textContent: l })))));
+  }
   return box;
 }
 
@@ -71,9 +82,13 @@ async function render() {
 
     const meta = el('div', { className: 'meta', textContent: `${c.tabs} tab(s) · ${c.cookies} cookies stored` });
 
-    const usageNote = c.tabs === 0
+    // With no open tab nothing can be fetched, but the last known figures are still worth showing.
+    const usageNote = (c.tabs === 0 && c.usage.state !== 'ok')
       ? el('div', { className: 'note', textContent: 'Open this container to load usage.' })
       : usageBlock(c.usage, now);
+    if (c.tabs === 0 && c.usage.state === 'ok') {
+      usageNote.append(el('div', { className: 'note warn', textContent: 'No open tab: these figures may be out of date.' }));
+    }
 
     const open = el('button', { textContent: 'Open new tab' });
     open.addEventListener('click', async () => { await send({ type: 'open', cid: c.id }); window.close(); });

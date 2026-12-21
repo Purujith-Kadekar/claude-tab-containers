@@ -89,13 +89,14 @@ export function mergeWindow(previous, incoming) {
 
 // Store a fresh /usage result. A null window means "not reported", and it is stored as null so the
 // stream fallback below can take over. Errors are cleared on success.
-export function applyApiUsage(prev, parsed, orgId, now) {
+export function applyApiUsage(prev, parsed, orgId, now, diag = null) {
   return {
     ...(prev || {}),
     api: parsed,
     orgId: orgId || prev?.orgId || null,
     updatedAt: now,
-    error: null
+    error: null,
+    diag
   };
 }
 
@@ -118,24 +119,85 @@ export function applyStreamUsage(prev, incoming, now) {
   };
 }
 
-export function applyError(prev, code, orgId, now) {
-  return { ...(prev || {}), error: code, orgId: orgId || prev?.orgId || null, errorAt: now };
+export function applyError(prev, code, orgId, now, diag = null) {
+  return { ...(prev || {}), error: code, orgId: orgId || prev?.orgId || null, errorAt: now, diag };
 }
 
-// The figure to show for one window. A /usage value wins while its window is live. Otherwise the
-// stream value, if it is live. A window whose reset time has passed shows nothing, since its true
-// figure is unknown until the next refresh.
+// The figure to show for one window.
+//   live  - its reset time is still in the future (or unknown). /usage beats the stream.
+//   stale - the window has reset since we last heard. We keep the last figure, flagged `stale`,
+//           because a new window only starts with your next message and the real figure is unknown
+//           until then. The UI dims it and says so, rather than showing nothing.
 export function pickWindow(usage, key, now) {
+  const candidates = [];
   const api = usage?.api?.[key];
-  if (api && (api.resetsAt === null || api.resetsAt > now)) return { ...api, source: 'usage' };
+  if (api) candidates.push({ ...api, source: 'usage' });
   const stream = usage?.stream?.[key];
-  if (stream && stream.resetsAt > now) return { ...stream, source: 'stream' };
-  return null;
+  if (stream) candidates.push({ ...stream, source: 'stream' });
+  if (candidates.length === 0) return null;
+
+  const live = candidates.filter((c) => c.resetsAt === null || c.resetsAt > now);
+  if (live.length > 0) return live.find((c) => c.source === 'usage') || live[0];
+
+  const latest = candidates.reduce((a, b) => ((b.resetsAt || 0) > (a.resetsAt || 0) ? b : a));
+  return { ...latest, stale: true };
+}
+
+// A compact, number-free sketch of a response's structure, e.g.
+//   "limits:[0] five_hour:null seven_day:{} extra_usage:null"
+// Shown in the details list so a changed response format can be diagnosed without sharing figures.
+export function describeShape(json) {
+  if (json === null || json === undefined) return 'none';
+  if (typeof json !== 'object') return typeof json;
+  if (Array.isArray(json)) return `array[${json.length}]`;
+  const part = (v) => (v === null ? 'null' : Array.isArray(v) ? `[${v.length}]` : typeof v === 'object' ? '{}' : typeof v);
+  return Object.keys(json).slice(0, 14).map((k) => `${k}:${part(json[k])}`).join(' ') || '{}';
+}
+
+function diagLines(d) {
+  if (!d) return [];
+  const lines = [];
+  if (d.tab) lines.push(`tab: ${d.tab}`);
+  if (d.orgSource) lines.push(`account id: ${d.orgSource}${d.org ? ` (${d.org}…)` : ''}`);
+  if (d.status !== undefined) lines.push(`usage request: HTTP ${d.status}, ${d.body || 'no body'}`);
+  if (d.shape) lines.push(`response fields: ${d.shape}`);
+  if (d.windows) lines.push(`windows reported: ${d.windows.length ? d.windows.join(', ') : 'none'}`);
+  if (d.error) lines.push(`error: ${d.error}`);
+  return lines;
+}
+
+function errorMessage(code, d) {
+  if (code === 'login') return 'Sign in to this container to see usage.';
+  if (d?.body === 'html') return 'claude.ai answered with a web page instead of data (a Cloudflare check?). Reload this tab and try again.';
+  if (d?.error && /Receiving end|Could not establish/i.test(d.error)) return 'This tab is not ready yet. Reload it and try again.';
+  if (d?.status) return `claude.ai answered HTTP ${d.status} for the usage request.`;
+  return 'Could not read usage from claude.ai. See details.';
+}
+
+// What the UI should say, as one of: pending | login | error | empty | ok.
+//   ok    - at least one window to draw (live or stale). `warning` carries a failed latest refresh.
+//   empty - the usage request worked but claude.ai reported nothing for this account, and no chat
+//           stream has filled the gap yet. On the free plan that is normal until the first message.
+export function explain(usage, now) {
+  const details = diagLines(usage?.diag);
+  const any = WINDOW_KEYS.some((k) => pickWindow(usage, k, now));
+  const err = usage?.error || null;
+  if (any) {
+    return { state: 'ok', message: '', warning: err ? errorMessage(err, usage.diag) : '', details };
+  }
+  if (err) return { state: err === 'login' ? 'login' : 'error', message: errorMessage(err, usage.diag), warning: '', details };
+  if (usage?.updatedAt) {
+    return {
+      state: 'empty', warning: '', details,
+      message: 'claude.ai reported no usage for this account yet. On a free account the session figure appears after your first message in a window.'
+    };
+  }
+  return { state: 'pending', message: 'Loading usage…', warning: '', details };
 }
 
 // Everything the UI needs, as plain data.
 export function buildDisplay(usage, now) {
-  const out = { updatedAt: usage?.updatedAt ?? null, error: usage?.error ?? null };
+  const out = { updatedAt: usage?.updatedAt ?? null, error: usage?.error ?? null, ...explain(usage, now) };
   for (const key of WINDOW_KEYS) out[key] = pickWindow(usage, key, now);
   return out;
 }

@@ -35,3 +35,9 @@ footer { margin-top: 8px; color: var(--muted); font-size: 11px; }
 .toolbar { margin: 4px 0 6px; }
 .toolbar button { width: 100%; padding: 6px; font-weight: 600; }
 .toolbar button:disabled { opacity: .5; cursor: default; }
+
+.stale { opacity: .55; }
+.dbox { margin-top: 3px; font-size: 11px; color: var(--muted); }
+.dbox summary { cursor: pointer; }
+.dbox ul { margin: 3px 0 0; padding-left: 16px; list-style: disc; }
+.dbox li { margin: 1px 0; word-break: break-word; }
