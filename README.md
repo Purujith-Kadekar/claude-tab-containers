@@ -121,7 +121,7 @@ Chrome's own "continue where you left off" may also reopen old claude.ai tabs. T
 
 ## Usage meters
 
-Each container tab shows a small panel, bottom-left, with the **Session (5h)** and **Weekly** percentages for that container's account, the time until each window resets, and a refresh button. The popup shows the same figures for all nine containers.
+Each container tab shows a **Usage** block inside claude.ai's sidebar, above Pinned and Recents, and a session line under the chat input. Both are part of the page layout and cover nothing. If claude.ai's markup changes and a spot can't be found, that block isn't drawn, and the popup still shows all figures.
 
 **When the numbers update**
 
@@ -308,7 +308,7 @@ claude-tab-containers/
     ├── bridge.js            ISOLATED relay: cookies, stream usage, page-context fetch
     ├── usage-core.js        pure usage logic (parsing, merging, display), no chrome.* APIs
     ├── usage-watcher.js     MAIN-world reader of the chat stream's message_limit
-    ├── usage-ui.js          the floating usage panel in container tabs
+    ├── usage-ui.js          usage blocks in the sidebar and under the chat input
     ├── popup.html / .css / .js
     └── icons/               16, 32, 48, 128 px
 ```

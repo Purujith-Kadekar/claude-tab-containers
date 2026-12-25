@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Claude Tab Containers",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "description": "Per-tab session isolation for claude.ai (+ Google sign-in) with per-container usage meters. Local storage only.",
   "icons": {
     "16": "icons/icon16.png",
